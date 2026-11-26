@@ -63,39 +63,84 @@ public class ParseClient : CustomServiceHub, IServiceHubComposer
     /// <param name="configuration">The configuration to initialize Parse with.</param>
     /// <param name="serviceHub">A service hub to override internal services and thereby make the Parse SDK operate in a custom manner.</param>
     /// <param name="configurators">A set of <see cref="IServiceHubMutator"/> implementation instances to tweak the behaviour of the SDK.</param>
-    public ParseClient(IServerConnectionData configuration, IServiceHub serviceHub = default, params IServiceHubMutator[] configurators)
-    {
-        Services = serviceHub is { } ? new OrchestrationServiceHub { Custom = serviceHub, Default = new ServiceHub { ServerConnectionData = GenerateServerConnectionData() } } : new ServiceHub { ServerConnectionData = GenerateServerConnectionData() } as IServiceHub;
+    public ParseClient(IServerConnectionData configuration, IServiceHub serviceHub = default, params IServiceHubMutator[] configurators) => Initialize(GenerateServerConnectionData(configuration), default, serviceHub, configurators);
 
-        IServerConnectionData GenerateServerConnectionData() => configuration switch
-        {
-            null => throw new ArgumentNullException(nameof(configuration)),
-            ServerConnectionData { Test: true, ServerURI: { } } data => data,
-            ServerConnectionData { Test: true } data => new ServerConnectionData
-            {
-                ApplicationID = data.ApplicationID,
-                Headers = data.Headers,
-                MasterKey = data.MasterKey,
-                Test = data.Test,
-                Key = data.Key,
-                ServerURI = "https://api.parse.com/1/"
-            },
-            { ServerURI: "https://api.parse.com/1/" } => throw new InvalidOperationException("Since the official parse server has shut down, you must specify a URI that points to a hosted instance."),
-            { ApplicationID: { }, ServerURI: { }, Key: { } } data => data,
-            _ => throw new InvalidOperationException("The IServerConnectionData implementation instance provided to the ParseClient constructor must be populated with the information needed to connect to a Parse server instance.")
-        };
+    /// <summary>
+    /// Creates a new <see cref="ParseClient"/> and authenticates it as belonging to your application. This class is a hub for interacting with the SDK. The recommended way to use this class on client applications is to instantiate it, then call <see cref="Publicize"/> on it in your application entry point. This allows you to access <see cref="Instance"/>.
+    /// </summary>
+    /// <param name="configuration">The configuration to initialize Parse with.</param>
+    /// <param name="liveQueryConfiguration">The configuration to initialize the Parse live query client with.</param>
+    /// <param name="serviceHub">A service hub to override internal services and thereby make the Parse SDK operate in a custom manner.</param>
+    /// <param name="configurators">A set of <see cref="IServiceHubMutator"/> implementation instances to tweak the behaviour of the SDK.</param>
+    public ParseClient(IServerConnectionData configuration, ILiveQueryServerConnectionData liveQueryConfiguration, IServiceHub serviceHub = default, params IServiceHubMutator[] configurators) => Initialize(GenerateServerConnectionData(configuration), GenerateLiveQueryServerConnectionData(liveQueryConfiguration), serviceHub, configurators);
+
+    /// <summary>
+    /// Builds the service hub shared by all constructors. <paramref name="liveQueryData"/> is <see langword="null"/> when no LiveQuery configuration was provided.
+    /// </summary>
+    void Initialize(IServerConnectionData serverData, ILiveQueryServerConnectionData liveQueryData, IServiceHub serviceHub, IServiceHubMutator[] configurators)
+    {
+        ServiceHub defaultHub = new ServiceHub { ServerConnectionData = serverData, LiveQueryServerConnectionData = liveQueryData };
+
+        Services = serviceHub is { } ? new OrchestrationServiceHub { Custom = serviceHub, Default = defaultHub } : defaultHub as IServiceHub;
 
         if (configurators is { Length: int length } && length > 0)
         {
             Services = serviceHub switch
             {
-                IMutableServiceHub { } mutableServiceHub => BuildHub((Hub: mutableServiceHub, mutableServiceHub.ServerConnectionData = serviceHub.ServerConnectionData ?? Services.ServerConnectionData).Hub, Services, configurators),
+                IMutableServiceHub { } mutableServiceHub => BuildHub(ConfigureMutableHub(mutableServiceHub), Services, configurators),
                 { } => BuildHub(default, Services, configurators)
             };
         }
 
         Services.ClassController.AddIntrinsic();
+
+        IMutableServiceHub ConfigureMutableHub(IMutableServiceHub mutableServiceHub)
+        {
+            mutableServiceHub.ServerConnectionData = serviceHub.ServerConnectionData ?? Services.ServerConnectionData;
+
+            // Only touch the LiveQuery configuration when one was provided, so a hub without LiveQuery is left as it was.
+            if (liveQueryData is not null)
+                mutableServiceHub.LiveQueryServerConnectionData = serviceHub.LiveQueryServerConnectionData ?? Services.LiveQueryServerConnectionData;
+
+            return mutableServiceHub;
+        }
     }
+
+    static IServerConnectionData GenerateServerConnectionData(IServerConnectionData configuration) => configuration switch
+    {
+        null => throw new ArgumentNullException(nameof(configuration)),
+        ServerConnectionData { Test: true, ServerURI: { } } data => data,
+        ServerConnectionData { Test: true } data => new ServerConnectionData
+        {
+            ApplicationID = data.ApplicationID,
+            Headers = data.Headers,
+            MasterKey = data.MasterKey,
+            Test = data.Test,
+            Key = data.Key,
+            ServerURI = "https://api.parse.com/1/"
+        },
+        { ServerURI: "https://api.parse.com/1/" } => throw new InvalidOperationException("Since the official parse server has shut down, you must specify a URI that points to a hosted instance."),
+        { ApplicationID: { }, ServerURI: { }, Key: { } } data => data,
+        _ => throw new InvalidOperationException("The IServerConnectionData implementation instance provided to the ParseClient constructor must be populated with the information needed to connect to a Parse server instance.")
+    };
+
+    static ILiveQueryServerConnectionData GenerateLiveQueryServerConnectionData(ILiveQueryServerConnectionData liveQueryConfiguration) => liveQueryConfiguration switch
+    {
+        null => throw new ArgumentNullException(nameof(liveQueryConfiguration)),
+        LiveQueryServerConnectionData { Test: true, ServerURI: { } } data => data,
+        LiveQueryServerConnectionData { Test: true } data => new LiveQueryServerConnectionData
+        {
+            ApplicationID = data.ApplicationID,
+            Headers = data.Headers,
+            MasterKey = data.MasterKey,
+            Test = data.Test,
+            Key = data.Key,
+            ServerURI = "wss://api.parse.com/1/"
+        },
+        { ServerURI: "wss://api.parse.com/1/" } => throw new InvalidOperationException("Since the official parse server has shut down, you must specify a URI that points to a hosted instance."),
+        { ApplicationID: { }, ServerURI: { }, Key: { } } data => data,
+        _ => throw new InvalidOperationException("The ILiveQueryServerConnectionData implementation instance provided to the ParseClient constructor must be populated with the information needed to connect to a Parse server instance.")
+    };
 
     /// <summary>
     /// Initializes a <see cref="ParseClient"/> instance using the <see cref="IServiceHub.Cloner"/> set on the <see cref="Instance"/>'s <see cref="Services"/> <see cref="IServiceHub"/> implementation instance.
